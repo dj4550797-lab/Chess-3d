@@ -1,0 +1,328 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Player Stats Profile",
+      "description": "Public match record (wins, losses, draws) for a player across Wizard Chess 3D online rooms.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name.",
+          "maxLength": 60
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total online wins."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total online losses."
+        },
+        "draws": {
+          "type": "integer",
+          "description": "Total online draws."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed online matches."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "wins",
+        "losses",
+        "draws",
+        "gamesPlayed",
+        "updatedAt"
+      ]
+    },
+    "Room": {
+      "title": "Multiplayer Chess Room",
+      "description": "An online Wizard Chess 3D multiplayer match room with stage/tournament selection and anti-cheat lock.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique uppercase alphanumeric room code matching the document ID.",
+          "minLength": 4,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{4,8}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the player who created the room.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stage": {
+          "type": "string",
+          "description": "Selected tournament/arena stage for this room.",
+          "enum": [
+            "india_championship",
+            "royal_sanctum",
+            "grandmaster_arena",
+            "world_masters",
+            "blitz_cup",
+            "champions_league"
+          ],
+          "maxLength": 32
+        },
+        "whiteUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the White player, or empty string if open.",
+          "maxLength": 128
+        },
+        "whiteName": {
+          "type": "string",
+          "description": "Display name of the White player.",
+          "maxLength": 60
+        },
+        "blackUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the Black player, or empty string if open.",
+          "maxLength": 128
+        },
+        "blackName": {
+          "type": "string",
+          "description": "Display name of the Black player.",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle state of the match room.",
+          "enum": ["waiting", "playing", "finished"],
+          "maxLength": 16
+        },
+        "turn": {
+          "type": "string",
+          "description": "Active turn side ('w' for White, 'b' for Black).",
+          "enum": ["w", "b"],
+          "maxLength": 2
+        },
+        "moveCount": {
+          "type": "integer",
+          "description": "Number of moves played in this match."
+        },
+        "resetCount": {
+          "type": "integer",
+          "description": "Immutable epoch counter (0; mid-game resets disabled to prevent cheating)."
+        },
+        "lastMoveText": {
+          "type": "string",
+          "description": "Human-readable description of the most recent move.",
+          "maxLength": 80
+        },
+        "winner": {
+          "type": "string",
+          "description": "Outcome winner once finished ('', 'w', 'b', or 'draw').",
+          "enum": ["", "w", "b", "draw"],
+          "maxLength": 8
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room mutation."
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "stage",
+        "whiteUid",
+        "whiteName",
+        "blackUid",
+        "blackName",
+        "status",
+        "turn",
+        "moveCount",
+        "resetCount",
+        "lastMoveText",
+        "winner",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomMove": {
+      "title": "Multiplayer Chess Move",
+      "description": "An immutable recorded chess move within a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "epoch": {
+          "type": "integer",
+          "description": "Matches the room resetCount (0)."
+        },
+        "seq": {
+          "type": "integer",
+          "description": "1-based sequential move index."
+        },
+        "playerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who made the move.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "color": {
+          "type": "string",
+          "description": "Side making the move ('w' or 'b').",
+          "enum": ["w", "b"],
+          "maxLength": 2
+        },
+        "pieceType": {
+          "type": "string",
+          "description": "Type of piece that moved.",
+          "enum": ["pawn", "rook", "knight", "bishop", "queen", "king"],
+          "maxLength": 10
+        },
+        "capturedType": {
+          "type": "string",
+          "description": "Captured enemy piece type if capture occurred, else empty string.",
+          "enum": ["", "pawn", "rook", "knight", "bishop", "queen", "king"],
+          "maxLength": 10
+        },
+        "notation": {
+          "type": "string",
+          "description": "Readable coordinate move notation (e.g. e2 -> e4).",
+          "maxLength": 40
+        },
+        "fromR": {
+          "type": "integer",
+          "description": "Origin board row (0-7)."
+        },
+        "fromC": {
+          "type": "integer",
+          "description": "Origin board column (0-7)."
+        },
+        "toR": {
+          "type": "integer",
+          "description": "Destination board row (0-7)."
+        },
+        "toC": {
+          "type": "integer",
+          "description": "Destination board column (0-7)."
+        },
+        "promotion": {
+          "type": "string",
+          "description": "Promotion piece type if applicable.",
+          "enum": ["queen", "rook", "bishop", "knight"],
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the move was committed."
+        }
+      },
+      "required": [
+        "epoch",
+        "seq",
+        "playerUid",
+        "color",
+        "pieceType",
+        "capturedType",
+        "notation",
+        "fromR",
+        "fromC",
+        "toR",
+        "toC",
+        "promotion",
+        "createdAt"
+      ]
+    },
+    "RoomMessage": {
+      "title": "Multiplayer Room Chat Message",
+      "description": "An immutable in-room chat message or quick emoji reaction sent by a match participant.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the sender.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the sender.",
+          "maxLength": 60
+        },
+        "senderColor": {
+          "type": "string",
+          "description": "Side of the sender ('w' or 'b').",
+          "enum": ["w", "b"],
+          "maxLength": 2
+        },
+        "kind": {
+          "type": "string",
+          "description": "Whether this is a chat text message or quick emoji reaction.",
+          "enum": ["text", "emoji"],
+          "maxLength": 10
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text or emoji reaction payload.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "senderColor",
+        "kind",
+        "text",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Public win/loss/draw stats for online players."
+    },
+    "/rooms/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/Room"
+      },
+      "description": "Online multiplayer Wizard Chess rooms indexed by shareable room code."
+    },
+    "/rooms/{roomCode}/moves/{moveId}": {
+      "schema": {
+        "$ref": "#/entities/RoomMove"
+      },
+      "description": "Immutable append-only move log for a multiplayer chess room."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/RoomMessage"
+      },
+      "description": "Immutable append-only chat and emoji reactions for a multiplayer chess room."
+    }
+  }
+}

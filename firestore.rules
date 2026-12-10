@@ -1,0 +1,393 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalUid(uid) {
+      return uid is string && (uid.size() == 0 || (uid.size() <= 128 && uid.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 8 && code.matches('^[A-Z0-9]{4,8}$');
+    }
+
+    function isValidMoveId(moveId) {
+      return moveId is string && moveId.size() >= 3 && moveId.size() <= 16 && moveId.matches('^[0-9]+_[0-9]+$');
+    }
+
+    function isParticipant(roomData) {
+      return isSignedIn() && (
+        roomData.whiteUid == request.auth.uid ||
+        roomData.blackUid == request.auth.uid
+      );
+    }
+
+    function isTurnPlayer(roomData) {
+      return isSignedIn() && (
+        (roomData.turn == 'w' && roomData.whiteUid == request.auth.uid) ||
+        (roomData.turn == 'b' && roomData.blackUid == request.auth.uid)
+      );
+    }
+
+    function isRoomParticipantByPath(roomCode) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+        isParticipant(get(/databases/$(database)/documents/rooms/$(roomCode)).data);
+    }
+
+    function isAtomicValidMoveForRoom(roomCode, moveData) {
+      let parentBefore = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      let parentAfter = getAfter(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return parentBefore.status != 'finished' &&
+        (
+          (parentBefore.turn == 'w' && parentBefore.whiteUid == request.auth.uid && moveData.color == 'w') ||
+          (parentBefore.turn == 'b' && parentBefore.blackUid == request.auth.uid && moveData.color == 'b')
+        ) &&
+        moveData.epoch == parentBefore.resetCount &&
+        moveData.seq == parentBefore.moveCount + 1 &&
+        parentAfter.moveCount == moveData.seq &&
+        parentAfter.turn == (moveData.color == 'w' ? 'b' : 'w');
+    }
+
+    function isValidSenderForRoom(roomCode, msgData) {
+      let roomData = get(/databases/$(database)/documents/rooms/$(roomCode)).data;
+      return (msgData.senderColor == 'w' && roomData.whiteUid == request.auth.uid) ||
+        (msgData.senderColor == 'b' && roomData.blackUid == request.auth.uid);
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidPlayerProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'wins', 'losses', 'draws', 'gamesPlayed', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'wins', 'losses', 'draws', 'gamesPlayed', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == uid &&
+        data.displayName is string && data.displayName.size() <= 60 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.losses is int && data.losses >= 0 && data.losses <= 100000 &&
+        data.draws is int && data.draws >= 0 && data.draws <= 100000 &&
+        data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 300000 &&
+        data.gamesPlayed == (data.wins + data.losses + data.draws) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerCreate(data, uid) {
+      return isValidPlayerProfile(data, uid) &&
+        data.uid == request.auth.uid &&
+        data.wins == 0 &&
+        data.losses == 0 &&
+        data.draws == 0 &&
+        data.gamesPlayed == 0 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code', 'hostUid', 'stage', 'whiteUid', 'whiteName',
+          'blackUid', 'blackName', 'status', 'turn',
+          'moveCount', 'resetCount', 'lastMoveText', 'winner', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'hostUid', 'stage', 'whiteUid', 'whiteName',
+          'blackUid', 'blackName', 'status', 'turn',
+          'moveCount', 'resetCount', 'lastMoveText', 'winner', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidRoomCode(data.code) &&
+        data.code == roomCode &&
+        isValidId(data.hostUid) &&
+        data.stage is string && data.stage.size() <= 32 &&
+        data.stage in [
+          'india_championship',
+          'royal_sanctum',
+          'grandmaster_arena',
+          'world_masters',
+          'blitz_cup',
+          'champions_league'
+        ] &&
+        isValidOptionalUid(data.whiteUid) &&
+        isValidOptionalUid(data.blackUid) &&
+        (data.whiteUid != '' || data.blackUid != '') &&
+        (data.whiteUid == '' || data.whiteUid != data.blackUid) &&
+        data.whiteName is string && data.whiteName.size() <= 60 &&
+        data.blackName is string && data.blackName.size() <= 60 &&
+        data.status is string && data.status.size() <= 16 &&
+        data.status in ['waiting', 'playing', 'finished'] &&
+        data.turn is string && data.turn.size() <= 2 &&
+        data.turn in ['w', 'b'] &&
+        data.moveCount is int && data.moveCount >= 0 && data.moveCount <= 500 &&
+        data.resetCount is int && data.resetCount == 0 &&
+        data.lastMoveText is string && data.lastMoveText.size() <= 80 &&
+        data.winner is string && data.winner.size() <= 8 &&
+        data.winner in ['', 'w', 'b', 'draw'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoomCreate(data, roomCode) {
+      return isValidRoom(data, roomCode) &&
+        data.hostUid == request.auth.uid &&
+        data.status == 'waiting' &&
+        data.turn == 'w' &&
+        data.moveCount == 0 &&
+        data.resetCount == 0 &&
+        data.lastMoveText == '' &&
+        data.winner == '' &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time &&
+        (
+          (data.whiteUid == request.auth.uid && data.blackUid == '' && data.blackName == '') ||
+          (data.blackUid == request.auth.uid && data.whiteUid == '' && data.whiteName == '')
+        );
+    }
+
+    function isValidRoomMove(data, moveId) {
+      return data.keys().hasAll([
+          'epoch', 'seq', 'playerUid', 'color', 'pieceType', 'capturedType',
+          'notation', 'fromR', 'fromC', 'toR', 'toC', 'promotion', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'epoch', 'seq', 'playerUid', 'color', 'pieceType', 'capturedType',
+          'notation', 'fromR', 'fromC', 'toR', 'toC', 'promotion', 'createdAt'
+        ]) &&
+        data.epoch is int && data.epoch == 0 &&
+        data.seq is int && data.seq >= 1 && data.seq <= 500 &&
+        moveId == (string(data.epoch) + '_' + string(data.seq)) &&
+        isValidId(data.playerUid) &&
+        data.playerUid == request.auth.uid &&
+        data.color is string && data.color.size() <= 2 &&
+        data.color in ['w', 'b'] &&
+        data.pieceType is string && data.pieceType.size() <= 10 &&
+        data.pieceType in ['pawn', 'rook', 'knight', 'bishop', 'queen', 'king'] &&
+        data.capturedType is string && data.capturedType.size() <= 10 &&
+        data.capturedType in ['', 'pawn', 'rook', 'knight', 'bishop', 'queen', 'king'] &&
+        data.notation is string && data.notation.size() >= 1 && data.notation.size() <= 40 &&
+        data.fromR is int && data.fromR >= 0 && data.fromR <= 7 &&
+        data.fromC is int && data.fromC >= 0 && data.fromC <= 7 &&
+        data.toR is int && data.toR >= 0 && data.toR <= 7 &&
+        data.toC is int && data.toC >= 0 && data.toC <= 7 &&
+        (data.fromR != data.toR || data.fromC != data.toC) &&
+        data.promotion is string && data.promotion.size() <= 10 &&
+        data.promotion in ['queen', 'rook', 'bishop', 'knight'] &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function isValidRoomMessage(data) {
+      return data.keys().hasAll([
+          'senderUid', 'senderName', 'senderColor', 'kind', 'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'senderUid', 'senderName', 'senderColor', 'kind', 'text', 'createdAt'
+        ]) &&
+        isValidId(data.senderUid) &&
+        data.senderUid == request.auth.uid &&
+        data.senderName is string && data.senderName.size() <= 60 &&
+        data.senderColor is string && data.senderColor.size() <= 2 &&
+        data.senderColor in ['w', 'b'] &&
+        data.kind is string && data.kind.size() <= 10 &&
+        data.kind in ['text', 'emoji'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    // =========================================================================
+    // Collection: /players/{uid} (Non-PII Match Record: Wins / Losses / Draws)
+    // =========================================================================
+    match /players/{uid} {
+      allow list: if false;
+
+      allow get: if isSignedIn() && isValidId(uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(uid) &&
+        uid == request.auth.uid &&
+        isValidPlayerCreate(incoming(), uid);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(uid) &&
+        uid == request.auth.uid &&
+        isValidPlayerProfile(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Update display name only
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          ) ||
+          // Action 2: Record a single win
+          (
+            incoming().wins == existing().wins + 1 &&
+            incoming().losses == existing().losses &&
+            incoming().draws == existing().draws &&
+            incoming().gamesPlayed == existing().gamesPlayed + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['wins', 'gamesPlayed', 'displayName', 'updatedAt'])
+          ) ||
+          // Action 3: Record a single loss
+          (
+            incoming().losses == existing().losses + 1 &&
+            incoming().wins == existing().wins &&
+            incoming().draws == existing().draws &&
+            incoming().gamesPlayed == existing().gamesPlayed + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['losses', 'gamesPlayed', 'displayName', 'updatedAt'])
+          ) ||
+          // Action 4: Record a single draw
+          (
+            incoming().draws == existing().draws + 1 &&
+            incoming().wins == existing().wins &&
+            incoming().losses == existing().losses &&
+            incoming().gamesPlayed == existing().gamesPlayed + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['draws', 'gamesPlayed', 'displayName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: /rooms/{roomCode}
+    // =========================================================================
+    match /rooms/{roomCode} {
+      allow list: if false;
+
+      allow get: if isSignedIn() && isValidRoomCode(roomCode) && (
+        resource == null ||
+        existing().status == 'waiting' ||
+        isParticipant(existing())
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoomCreate(incoming(), roomCode);
+
+      // Action-Based Updates (Mid-game reset REMOVED to prevent cheating; finished state permanently locked)
+      allow update: if isVerifiedUser() &&
+        isValidRoomCode(roomCode) &&
+        isValidRoom(incoming(), roomCode) &&
+        existing().status != 'finished' &&
+        incoming().code == existing().code &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().stage == existing().stage &&
+        incoming().resetCount == existing().resetCount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Second player joins open White seat
+          (
+            existing().status == 'waiting' &&
+            existing().whiteUid == '' &&
+            existing().blackUid != request.auth.uid &&
+            incoming().whiteUid == request.auth.uid &&
+            incoming().status == 'playing' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['whiteUid', 'whiteName', 'status', 'updatedAt'])
+          ) ||
+          // Action 2: Second player joins open Black seat
+          (
+            existing().status == 'waiting' &&
+            existing().blackUid == '' &&
+            existing().whiteUid != request.auth.uid &&
+            incoming().blackUid == request.auth.uid &&
+            incoming().status == 'playing' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['blackUid', 'blackName', 'status', 'updatedAt'])
+          ) ||
+          // Action 3: Active turn player commits a move (atomically paired with move doc creation)
+          (
+            (existing().status == 'playing' || existing().status == 'waiting') &&
+            isTurnPlayer(existing()) &&
+            incoming().turn == (existing().turn == 'w' ? 'b' : 'w') &&
+            incoming().moveCount == existing().moveCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['turn', 'moveCount', 'lastMoveText', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/rooms/$(roomCode)/moves/$(string(existing().resetCount) + '_' + string(incoming().moveCount)))
+          ) ||
+          // Action 4: Participant records checkmate, stalemate, or forfeit on exit
+          (
+            existing().status == 'playing' &&
+            isParticipant(existing()) &&
+            incoming().status == 'finished' &&
+            incoming().winner in ['w', 'b', 'draw'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winner', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // =======================================================================
+      // Subcollection: /rooms/{roomCode}/moves/{moveId}
+      // =======================================================================
+      match /moves/{moveId} {
+        allow get: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidMoveId(moveId) &&
+          isRoomParticipantByPath(roomCode);
+
+        allow list: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isRoomParticipantByPath(roomCode);
+
+        allow create: if isVerifiedUser() &&
+          isValidRoomCode(roomCode) &&
+          isValidMoveId(moveId) &&
+          isValidRoomMove(incoming(), moveId) &&
+          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+          isAtomicValidMoveForRoom(roomCode, incoming());
+
+        allow update, delete: if false;
+      }
+
+      // =======================================================================
+      // Subcollection: /rooms/{roomCode}/messages/{messageId}
+      // =======================================================================
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isRoomParticipantByPath(roomCode);
+
+        allow list: if isSignedIn() &&
+          isValidRoomCode(roomCode) &&
+          isRoomParticipantByPath(roomCode);
+
+        allow create: if isVerifiedUser() &&
+          isValidRoomCode(roomCode) &&
+          isValidId(messageId) &&
+          isValidRoomMessage(incoming()) &&
+          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+          isValidSenderForRoom(roomCode, incoming());
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}
